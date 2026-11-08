@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mjVecToThree } from './avatar/avatar-adapter.js';
 import { AVATAR_PROFILES, MAKEHUMAN_DEFAULT_PROFILE } from './avatar/avatar-profile.js';
 import { createHumanoidProfile, loadAvatarProfile, disposeAvatar, PROFILE_SCHEMA } from './avatar/avatar-loader.js';
+import { createTrainingInspector } from './training.js';
 import { createBasicMotionClips } from './avatar/basic-motions.js';
 
 const canvas = document.querySelector('#scene');
@@ -18,10 +19,14 @@ const layerState = { surface: true, skeleton: false, axes: false, grf: true, ten
 const segmentColors = { torso: 0x5e6b91, arm: 0x858fac, leg: 0x6e80a3 };
 const activationLow = new THREE.Color(0x337acc);
 const activationHigh = new THREE.Color(0xd4452e);
-const boneColor = 0xb89456;
+const boneColor = 0x326c80;
 const yAxis = new THREE.Vector3(0, 1, 0);
 
 let scene, renderer, camera, controls, avatarAdapter, skeletonHelper;
+let displayMode = 'avatar';
+let trainingInspector;
+const comparisonGroup = new THREE.Group();
+let comparisonParts = [];
 let clips = [], clip = null, time = 0, playing = false, loop = true;
 let lastFrame = 0, lastPanelUpdate = 0, cameraDistance = 3.15;
 let avatarSelection = MAKEHUMAN_DEFAULT_PROFILE.id;
@@ -123,7 +128,7 @@ function createRenderer() {
   groundShadow.position.set(0, 0.002, 0);
   scene.add(groundShadow);
 
-  scene.add(simplifiedGroup, physicalSkeletonGroup, axesGroup, tendonGroup);
+  scene.add(simplifiedGroup, physicalSkeletonGroup, axesGroup, tendonGroup, comparisonGroup);
   resizeRenderer();
   window.addEventListener('resize', resizeRenderer);
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resizeRenderer).observe(canvas.parentElement);
@@ -167,11 +172,20 @@ function buildClipVisuals(activeClip) {
 
     const bone = makePart(
       new THREE.CylinderGeometry(1, 1, 1, 8),
-      new THREE.MeshStandardMaterial({ color: boneColor, roughness: 0.7 }),
+      new THREE.MeshBasicMaterial({ color: boneColor, depthTest: false }),
       `bone-${index}`,
     );
+    bone.renderOrder = 10;
     physicalSkeletonGroup.add(bone);
     skeletonParts.push({ mesh: bone, from: segment.from, to: segment.to, radius: 0.009 });
+  }
+
+  for (const [from, to] of [['neck','leftShoulder'],['neck','rightShoulder'],['pelvis','leftHip'],['pelvis','rightHip']]) {
+    if (!pointNames.has(from) || !pointNames.has(to)) continue;
+    const mesh = makePart(new THREE.CylinderGeometry(1,1,1,8), new THREE.MeshBasicMaterial({color:boneColor,depthTest:false}), `${from}-${to}`);
+    mesh.renderOrder = 10;
+    physicalSkeletonGroup.add(mesh);
+    skeletonParts.push({mesh,from,to,radius:.009});
   }
 
   for (const name of pointNames) {
@@ -187,12 +201,22 @@ function buildClipVisuals(activeClip) {
 
     const boneJoint = makePart(
       new THREE.SphereGeometry(1, 10, 8),
-      new THREE.MeshStandardMaterial({ color: boneColor, roughness: 0.7 }),
+      new THREE.MeshBasicMaterial({ color: boneColor, depthTest: false }),
       `bone-joint-${name}`,
     );
     boneJoint.scale.setScalar(0.014);
+    boneJoint.renderOrder = 10;
     physicalSkeletonGroup.add(boneJoint);
     skeletonParts.push({ mesh: boneJoint, point: name });
+  }
+  clearGroup(comparisonGroup);
+  comparisonParts = [];
+  if (activeClip.id.startsWith('training-') && activeClip.id !== 'training-reference') {
+    for (const segment of activeClip.rig.segments.filter(s => s.from.startsWith('right') && s.group === 'arm')) {
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(1,1,1,8),new THREE.MeshBasicMaterial({color:0x9daeb0,transparent:true,opacity:.5,depthTest:false,depthWrite:false}));
+      mesh.renderOrder = 11;
+      comparisonGroup.add(mesh); comparisonParts.push({mesh,from:segment.from,to:segment.to,radius:.006});
+    }
   }
   syncVisibility();
 }
@@ -295,12 +319,13 @@ function updateGroundForces(frame) {
 function syncVisibility() {
   for (const [id, entry] of avatarCache) {
     if (entry.adapter) entry.adapter.model.visible = id === avatarSelection && layerState.surface;
-    if (entry.helper) entry.helper.visible = id === avatarSelection && layerState.skeleton;
+    if (entry.helper) entry.helper.visible = id === avatarSelection && layerState.skeleton && clip?.rig.kind === 'authored-humanoid';
     entry.adapter?.collision?.setDebugVisible(id === avatarSelection && layerState.volumes);
   }
   simplifiedGroup.visible = !avatarAdapter && layerState.surface;
-  physicalSkeletonGroup.visible = !avatarAdapter && layerState.skeleton;
+  physicalSkeletonGroup.visible = layerState.skeleton && clip?.rig.kind !== 'authored-humanoid';
   axesGroup.visible = layerState.axes;
+  document.querySelectorAll('[data-display]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.display === displayMode)));
   // Source-space muscle paths have no attachment calibration on retargeted
   // avatars. Bone motion mapping alone cannot place these anatomical paths.
   const tendonsSupported = avatarRegistry.get(avatarSelection)?.schemaVersion !== PROFILE_SCHEMA;
@@ -430,6 +455,7 @@ function formatJoint(name, state, kind) {
 function updatePanel(activeClip, frame, now) {
   if (now - lastPanelUpdate < 75) return;
   lastPanelUpdate = now;
+  trainingInspector?.update(activeClip, frame.time);
   setText('#time-readout', `${frame.time.toFixed(3)} / ${activeClip.duration.toFixed(3)} s`);
   scrubber.value = String(frame.time / activeClip.duration);
   const phase = activeClip.phases.find((item) => frame.time >= item.start && frame.time <= item.end);
@@ -500,28 +526,31 @@ function updateAvatarLoading() {
   if (clip) loading.classList.add('hidden');
 }
 
-function setClip(index) {
+function setClip(index, retainView = false) {
+  const preserve = retainView || (clip?.id.startsWith('training-') && clips[index].id.startsWith('training-'));
   clip = clips[index];
-  time = 0; playing = false; lastFrame = 0;
+  if (!preserve) time = 0;
+  playing = false; lastFrame = 0;
   playButton.textContent = '▶';
   playButton.setAttribute('aria-label', '播放动作');
   scrubber.value = '0';
   setText('#clip-title', clip.label);
   const authored = clip.rig.kind === 'authored-humanoid';
-  setText('#clip-subtitle', authored ? '动作设计预览 · 人工关键帧 · 非物理仿真' : clip.rig.kind === 'lower-body' ? '骨盆 · 躯干 · 下肢 · 地面接触' : '肌肉驱动 · MuJoCo 正向动力学');
+  setText('#clip-subtitle', authored ? '动作设计预览 · 人工关键帧 · 非物理仿真' : clip.id === 'training-reference' ? 'Reference · 仅运动学目标 · 不代表正向仿真' : clip.rig.kind === 'lower-body' ? '骨盆 · 躯干 · 下肢 · 地面接触' : '肌肉驱动 · MuJoCo 正向动力学');
   const copy = describeClip(clip);
   setText('#motion-description', copy.description);
   const focus = document.querySelector('#focus-list'); focus.replaceChildren();
   copy.focus.forEach((tag) => { const item = document.createElement('span'); item.textContent = tag; focus.append(item); });
 
   const list = document.querySelector('#motion-list'); list.replaceChildren();
+  const trainingList = document.querySelector('#training-list'); trainingList.replaceChildren();
   clips.forEach((item, i) => {
     const button = document.createElement('button'); button.className = `motion-row${i === index ? ' selected' : ''}`;
     button.setAttribute('aria-pressed', String(i === index));
     const number = document.createElement('span'); number.className = 'motion-number'; number.textContent = String(i + 1).padStart(2, '0');
     const label = document.createElement('span'); label.className = 'motion-label'; label.textContent = item.label;
-    const detail = document.createElement('small'); detail.textContent = item.rig.kind === 'authored-humanoid' ? 'POSE STUDY · KINEMATIC' : item.rig.kind === 'lower-body' ? 'FLOATING BASE · CONTACT' : item.rig.kind === 'elbow' ? '1 DOF · 2 MUSCLES' : '2 DOF · 4 MUSCLES';
-    label.append(detail); button.append(number, label); button.addEventListener('click', () => setClip(i)); list.append(button);
+    const detail = document.createElement('small'); detail.textContent = item.rig.kind === 'authored-humanoid' ? 'POSE STUDY · KINEMATIC' : item.rig.kind === 'lower-body' ? 'FLOATING BASE · CONTACT' : `${item.rig.jointNames.length} DOF · ${item.rig.muscles.length} MUSCLES`;
+    label.append(detail); button.append(number, label); button.addEventListener('click', () => setClip(i)); (item.id.startsWith('training-') ? trainingList : list).append(button);
   });
   setText('#clip-count', String(clips.length).padStart(2, '0'));
   setText('#motion-source-label', authored ? '人工动作设计' : 'MuJoCo 肌骨仿真');
@@ -538,9 +567,11 @@ function setClip(index) {
     markers.append(button);
   });
   buildClipVisuals(clip);
-  controls.target.set(0, clip.rig.kind === 'lower-body' ? 0.86 : 1.0, 0);
-  cameraDistance = clip.rig.kind === 'lower-body' ? 2.65 : 3.1;
-  setCamera('threeQuarter');
+  if (!preserve) {
+    controls.target.set(0, clip.rig.kind === 'lower-body' ? 0.86 : 1.0, 0);
+    cameraDistance = clip.rig.kind === 'lower-body' ? 2.65 : 3.1;
+    setCamera('threeQuarter');
+  }
   updateAvatarLoading();
   const frame = sampleAt(clip, time);
   renderFrame(frame);
@@ -584,6 +615,13 @@ function renderFrame(frame) {
   if (positions.hand && !positions.rightHand) positions.rightHand = positions.hand;
   updateParts(simplifiedParts, positions);
   updateParts(skeletonParts, positions);
+  const reference = clips.find(c => c.id === 'training-reference');
+  comparisonGroup.visible = Boolean(reference && clip.id.startsWith('training-') && clip.id !== 'training-reference');
+  document.querySelector('#comparison-legend').hidden = !comparisonGroup.visible;
+  if (comparisonGroup.visible) {
+    const referenceFrame = sampleAt(reference, frame.time);
+    updateParts(comparisonParts, { ...reference.rig.staticPositions, ...referenceFrame.positions });
+  }
   updateAxes(positions);
   updateGroundForces(frame);
   updateTendons(frame);
@@ -669,7 +707,8 @@ function setCamera(name) {
 
 function fitView() {
   if (!clip) return;
-  const subject = avatarAdapter ? avatarAdapter.model : simplifiedGroup;
+  const canonical = displayMode === 'skeleton' && clip.rig.kind !== 'authored-humanoid';
+  const subject = canonical ? physicalSkeletonGroup : avatarAdapter ? avatarAdapter.model : simplifiedGroup;
   subject.updateMatrixWorld(true);
   // Skinned bounds are cached in Three.js; recompute for the currently posed limbs.
   subject.traverse(object => { if (object.isSkinnedMesh) object.computeBoundingBox(); });
@@ -679,7 +718,9 @@ function fitView() {
   controls.target.copy(bounds.getCenter(new THREE.Vector3()));
   const aspect = Math.max(0.5, camera.aspect);
   const fitSize = Math.max(size.y, size.x / aspect, size.z / aspect);
-  cameraDistance = Math.max(1.35, fitSize / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.16);
+  const compact = canvas.getBoundingClientRect().height < 600;
+  if (compact) controls.target.y += size.y * 0.12;
+  cameraDistance = Math.max(1.35, fitSize / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * (compact ? 1.6 : 1.16));
   setCamera('threeQuarter');
 }
 
@@ -743,7 +784,7 @@ async function loadAvatar(profile) {
     scene.add(helper);
     entry.loading = false;
     // A slow download must not undo a later selection.
-    if (avatarSelection === profile.id) { setAvatar(profile.id); fitView(); }
+    if (avatarSelection === profile.id) setAvatar(profile.id);
   } catch (error) {
     if (entry.adapter) { scene.remove(entry.adapter.model); disposeAvatar(entry.adapter.model); }
     if (entry.helper) { scene.remove(entry.helper); entry.helper.dispose(); }
@@ -835,6 +876,12 @@ try {
     if (collision) profile.collision = { ...profile.collision, enabled: collision.enabled, clothEnabled: collision.clothEnabled };
     saveJSON(profile, `${avatarAdapter.profile.label}.profile.json`);
   });
+  document.querySelectorAll('[data-display]').forEach(button => button.addEventListener('click', () => {
+    displayMode = button.dataset.display;
+    layerState.surface = displayMode !== 'skeleton';
+    layerState.skeleton = displayMode !== 'avatar';
+    syncVisibility();
+  }));
   document.querySelectorAll('[data-layer]').forEach((button) => button.addEventListener('click', () => setLayer(button)));
   avatarSelect.addEventListener('change', (event) => setAvatar(event.target.value));
   for (const [selector, property] of [['#collision-enabled', 'enabled'], ['#cloth-enabled', 'clothEnabled']]) {
@@ -868,7 +915,7 @@ try {
   document.querySelector('#motion-file').addEventListener('change', async (event) => {
     const [file] = event.target.files;
     if (!file) return;
-    try { acceptMotionSet(JSON.parse(await file.text())); }
+    try { const value = JSON.parse(await file.text()); if (value.schemaVersion === 'h3d.training.v1') trainingInspector.accept(value); else acceptMotionSet(value); }
     catch (error) { fail(error instanceof Error ? error.message : String(error)); }
   });
 
@@ -887,11 +934,19 @@ try {
     if (event.key.toLowerCase() === 'r') { time = 0; setPlaying(false); }
   });
 
+  trainingInspector = createTrainingInspector({saveJSON,onResult: result => {
+    const activeId = clip?.id, previousTime = time, wasPlaying = playing;
+    clips = [...clips.filter(c => !c.id.startsWith('training-')), ...result.clips];
+    const index = Math.max(0, clips.findIndex(c => c.id === activeId));
+    setClip(index, true);
+    time = previousTime;
+    setPlaying(wasPlaying);
+  }});
   requestAnimationFrame(tick);
   setAvatar(avatarSelection);
   fetch('/demo-motion.json')
     .then((response) => { if (!response.ok) throw new Error(`动作数据请求失败 (${response.status})`); return response.json(); })
-    .then(value => acceptMotionSet({ schemaVersion:'h3d.motion-set.v1', clips:[...(value.clips ?? [value]),...createBasicMotionClips()] }))
+    .then(value => { acceptMotionSet({ schemaVersion:'h3d.motion-set.v1', clips:[...(value.clips ?? [value]),...createBasicMotionClips()] }); return trainingInspector.load().catch(error => { setText('#training-list', error.message); }); })
     .catch((error) => fail(`${error.message}。先运行 npm run muscles 生成演示数据。`));
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));

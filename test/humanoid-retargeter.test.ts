@@ -123,6 +123,7 @@ test('calibration refuses fixed display landmarks as a substitute for exact sour
   const adapter = fixture();
   const clip = structuredClone(motion.clips.find((clip: any) => clip.rig.kind === 'lower-body'));
   delete clip.rig.bodies;
+  delete clip.rig.sourceRest; // Test missing calibration, independent of regenerated motion metadata.
   assert.throws(() => adapter.applyFrame(clip, clip.samples[0]), /sourceRest/);
   clip.rig.sourceRest = { positions: { pelvis: [0, 0, .915], leftHip: [0, .095, .915], leftKnee: [0, .095, .495], leftAnkle: [0, .095, .075], rightHip: [0, -.095, .915], rightKnee: [0, -.095, .495], rightAnkle: [0, -.095, .075] } };
   adapter.applyFrame(clip, clip.samples[0]);

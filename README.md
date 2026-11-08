@@ -2,7 +2,7 @@
 
 h3d 是以肌肉骨骼动力学与控制为主线的研究原型，使用 MuJoCo 对由肌腱路径产生关节力矩的简化人体模型做正向动力学仿真。仓库同时保留独立的 A/B/C 球拍动力链实验，作为外围研究工具。
 
-近期目标是验证从肌腱几何、肌肉力到关节加速度和运动轨迹的物理链路；动作目标到肌肉激活的自主优化、三维全身骨架和个体参数标定仍是后续工作。
+近期目标是验证从肌腱几何、肌肉力到关节加速度和运动轨迹的物理链路；已接通单肘目标动作 → MuJoCo 逆动力学 → 肌肉募集 → 激励控制优化 → 正向动力学比较；三维全身控制和个体参数标定仍是后续工作。
 
 ## 定位
 
@@ -10,6 +10,23 @@ h3d 是以肌肉骨骼动力学与控制为主线的研究原型，使用 MuJoCo
 - 测试覆盖力–速度曲线、力臂有限差分、解析肘关节加速度、肌肉/关节功率、执行器饱和、支撑偏置与扰动后的轨迹。
 - A/B/C 力矩脉冲实验、PNG 报告生成器与 Three.js 查看器是独立外围工具，不被核心肌肉模拟模块导入。
 - 肌肉与刚体正向动力学依赖官方 MuJoCo WASM 绑定 `@mujoco/mujoco`；Three.js 查看器显示人模和动作，并可执行显示层避碰及衣物准静态约束，不参与 MuJoCo 的控制和正向积分。PNG 报告生成器也不参与仿真。
+
+## Motion Workbench 与单肘优化 v0.1
+
+查看器统一使用场景、相机、动作数据和时间轴；Skeleton / Avatar / Overlay 只切换显示，不重算仿真。物理动作使用 canonical 测点骨架，GLB 是可替换外观；无物理测点的历史运动学预览仍使用显示骨骼。浅色工作台默认聚焦动作、关节与肌肉，模型导入、碰撞和衣物工具保留在 Advanced / Debug 中。
+
+```sh
+npm run train                  # 确定性 18 轮坐标搜索，写入 web/elbow-training.json
+npm run web                    # http://127.0.0.1:4173/
+# 在左侧 TRAINING 中选择 Reference / Initial / Optimized / Feedback
+npm run train -- --sweeps 2 --out out/elbow-probe.json
+```
+
+训练为 2.8 s 的“伸直 → 90° → 保持 → 返回”，只优化两个肌肉共 26 个有界激励控制点；每个 trial 从完全重置的 MuJoCo 数据和零激活开始，不在积分过程中写入关节位置。初始方案来自真实 `mj_inverse` 与既有肌肉募集器，不是零控制弱基线。训练计算通过 CLI 执行，浏览器可载入最新结果、导入训练 JSON、同步查看轨迹和参考骨段、检查分项 Loss / 激活 / Force Map，并导出完整 JSON。
+
+随仓库的 18 轮结果包含 721 个 trial：Pose Loss 从 0.002282 降至 0.00003075，RMSE 从 4.30° 降至 0.50°；现有 Feedback Controller 的 RMSE 为 0.29°，仍优于本次开环优化。目标逆动力学采样点没有不可达状态；优化轨迹存在约 0.18° 的伸直端软限位越界。这里证明了可重复的改善，不声称全局最优或人体生理有效性。
+
+数学验证、模型几何修正、Loss 定义、对比数字、验证范围和肩肘扩展工作见 [v0.1 实验报告](docs/muscle-optimization-v0.1.md)。`src/muscle-force-map.ts` 提供独立状态分析，`src/muscle-inverse.ts` 使用官方 WASM 逆动力学，`src/elbow-training.ts` 复用既有 Hill 模型、激活动力学、募集器与完整记录器。
 
 ## v0.0.1 范围
 
@@ -176,7 +193,7 @@ b.plot(x="time", y=["head_speed", "butt_speed"])
 
 ```sh
 npm run typecheck   # tsc --noEmit
-npm test            # node:test，58 个测试，约 3 s
+npm test            # node:test，99 个测试，约 20 s
 npm run smoke       # CLI 冒烟：compare --no-png 写到 out/smoke
 ```
 

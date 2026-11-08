@@ -11,7 +11,7 @@
         { "name": "triceps", "tendon": "triceps", "maxIsometricForce": 850, "optimalFiberLength": 0.12, "tendonSlackLength": 0.042, "maxContractionVelocity": 10, "activationTimeConstant": 0.015, "deactivationTimeConstant": 0.05 }
       ],
       "controllers": [
-        { "muscle": "biceps", "baseline": 0.09, "pulses": [{ "muscle": "biceps", "level": 0.40, "start": 0.08, "duration": 0.45, "riseTime": 0.10 }] },
+        { "muscle": "biceps", "baseline": 0.06, "pulses": [{ "muscle": "biceps", "level": 0.20, "start": 0.08, "duration": 0.45, "riseTime": 0.10 }] },
         { "muscle": "triceps", "baseline": 0.02, "pulses": [{ "muscle": "triceps", "level": 0.10, "start": 0.55, "duration": 0.22, "riseTime": 0.08 }] }
       ],
       "rig": { "kind": "elbow" }
@@ -26,7 +26,7 @@
         { "name": "biceps_long_head", "tendon": "biceps_long_head", "maxIsometricForce": 650, "optimalFiberLength": 0.16, "tendonSlackLength": 0.20, "maxContractionVelocity": 10, "activationTimeConstant": 0.015, "deactivationTimeConstant": 0.05 },
         { "name": "triceps_long_head", "tendon": "triceps_long_head", "maxIsometricForce": 750, "optimalFiberLength": 0.16, "tendonSlackLength": 0.15, "maxContractionVelocity": 10, "activationTimeConstant": 0.015, "deactivationTimeConstant": 0.05 },
         { "name": "brachialis", "tendon": "brachialis", "maxIsometricForce": 500, "optimalFiberLength": 0.105, "tendonSlackLength": 0.042, "maxContractionVelocity": 10, "activationTimeConstant": 0.012, "deactivationTimeConstant": 0.045 },
-        { "name": "posterior_deltoid", "tendon": "posterior_deltoid", "maxIsometricForce": 550, "optimalFiberLength": 0.075, "tendonSlackLength": 0.115, "maxContractionVelocity": 10, "activationTimeConstant": 0.02, "deactivationTimeConstant": 0.06 },
+        { "name": "posterior_deltoid", "tendon": "posterior_deltoid", "maxIsometricForce": 550, "optimalFiberLength": 0.10, "tendonSlackLength": 0.115, "maxContractionVelocity": 10, "activationTimeConstant": 0.02, "deactivationTimeConstant": 0.06 },
         { "name": "anterior_deltoid", "tendon": "anterior_deltoid", "maxIsometricForce": 500, "optimalFiberLength": 0.12, "tendonSlackLength": 0.03, "maxContractionVelocity": 10, "activationTimeConstant": 0.018, "deactivationTimeConstant": 0.055 }
       ],
       "controllers": [

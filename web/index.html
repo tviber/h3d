@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#ebebee" />
-    <title>h3d · 人体运动实验室</title>
+    <title>h3d · Motion Workbench</title>
     <link rel="stylesheet" href="/style.css" />
     <script type="importmap">
       {
@@ -18,7 +18,7 @@
   <body>
     <main class="app-shell">
       <header class="header">
-        <a class="brand" href="/" aria-label="h3d 首页"><span class="brand-mark">h</span><strong>h3d</strong><i></i><h1>人体运动实验室</h1></a>
+        <a class="brand" href="/" aria-label="h3d 首页"><span class="brand-mark">h</span><strong>h3d</strong><i></i><h1>Motion Workbench</h1></a>
         <nav aria-label="帮助与资料">
           <button data-dialog="guide">使用指南</button>
           <button data-dialog="model">动力链与模型边界 ↗</button>
@@ -30,9 +30,10 @@
 
       <section class="workspace" aria-label="人体动作实验室">
         <aside class="motion-panel" id="motion-panel">
-          <div class="panel-heading"><h2>动作库</h2><span id="clip-count">00</span></div>
+          <div class="panel-heading"><h2>Motion Library</h2><span id="clip-count">00</span></div>
           <p class="panel-intro">物理仿真 · 动作设计预览</p>
           <div id="motion-list" class="motion-list"></div>
+          <div class="training-library"><div class="mini-heading">TRAINING · 单肘优化</div><div id="training-list" class="motion-list"></div></div>
           <div class="motion-notes">
             <div class="mini-heading">观察重点</div>
             <p id="motion-description">等待动作数据载入。</p>
@@ -44,6 +45,11 @@
         <section class="viewport" aria-label="3D 人体视图">
           <canvas id="scene" aria-label="可旋转的三维人体动作视图"></canvas>
           <div class="viewport-heading"><h2 id="clip-title">人体动作</h2><p id="clip-subtitle">动作数据与物理仿真完全分离</p></div>
+          <div class="display-toolbar" aria-label="显示模式">
+            <button data-display="skeleton" aria-pressed="false">Skeleton</button>
+            <button data-display="avatar" aria-pressed="true">Avatar</button>
+            <button data-display="overlay" aria-pressed="false">Overlay</button>
+          </div>
           <div class="camera-toolbar" aria-label="快速视角">
             <button data-camera="front" aria-pressed="false">正面</button>
             <button data-camera="side" aria-pressed="false">侧面</button>
@@ -52,12 +58,42 @@
             <button data-camera="threeQuarter" aria-pressed="true">45°</button>
             <button id="fit-view" title="完整人体适配视角" aria-label="完整人体适配视角">适配</button>
           </div>
+          <div id="comparison-legend" hidden>浅灰骨段：Reference 目标 · 当前动作来自所选轨迹</div>
           <div class="canvas-hint"><i></i>拖动旋转<span></span>滚轮缩放<span></span>拖动时间轴逐帧观察</div>
           <div id="loading" class="loading"><span class="loading-orbit"></span><strong>正在载入动作数据</strong><p>查看器只读取版本化动作 JSON</p></div>
         </section>
 
         <aside class="inspector" id="inspector">
-          <div class="panel-heading"><h2>观察</h2><span id="data-status">等待数据</span></div>
+          <div class="panel-heading"><h2>Inspector</h2><span id="data-status">等待数据</span></div>
+          <section id="training-inspector" hidden>
+            <div class="mini-heading">MUSCLE OPTIMIZATION v0.1</div>
+            <p id="training-status" role="status"></p>
+            <div class="training-actions"><button id="training-refresh">载入最新结果</button><button id="training-export">导出 JSON</button></div>
+            <p class="training-help">在终端运行 <code>npm run train</code> 后载入结果。计算与视图分离。</p>
+            <div id="training-metrics"></div>
+            <div class="chart-heading">关节角度 <small>° · s</small></div><div id="trajectory-chart"></div>
+            <div class="chart-legend">实线 优化 · 虚线 目标 · 灰线 初始 / Feedback</div>
+            <div class="chart-heading">Loss / Trial <small>best total</small></div><div id="loss-chart"></div>
+            <div class="chart-heading">肌肉激活 <small>0–1 · s</small></div><div id="activation-chart"></div>
+            <div class="chart-legend">青色 Biceps · 灰色 Triceps</div>
+            <div class="chart-heading">当前样本 Force Map <small>SI</small></div><div id="force-map"></div>
+          </section>
+          <section class="dynamics-panel">
+            <div class="section-heading"><div><span class="eyebrow">PHYSICS</span><h2>力学观测</h2></div><span class="unit-tag">实时样本</span></div>
+            <details class="power-details"><summary>地面反力与机械功率</summary>            <dl class="readouts">
+              <div><dt>垂直地面反力</dt><dd><strong id="grf-z">0</strong><small>N</small></dd></div>
+              <div><dt>总地面反力</dt><dd><strong id="grf-total">0</strong><small>N</small></dd></div>
+              <div><dt>接触点</dt><dd><strong id="contact-count">0</strong><small>处</small></dd></div>
+              <div><dt>重心高度</dt><dd><strong id="com-height">—</strong><small>m</small></dd></div>
+            </dl>
+<div class="subheading">肌肉机械功率 <small>W</small></div>
+            <div id="power-list" class="power-list"></div>
+            </details><div class="subheading muscle-heading">代表肌群 <small>激活 · 肌力</small></div>
+            <div id="muscle-list" class="muscle-list"></div>
+            <div class="subheading joint-heading">关节状态 <small>角度 · 速度</small></div>
+            <div id="joint-list" class="joint-list"></div>
+          </section>
+          <details class="advanced"><summary>Advanced / Debug</summary>
           <div class="avatar-selector">
             <div class="mini-heading"><label for="avatar-select">选择模型</label><small id="avatar-status" role="status" aria-live="polite">正在载入…</small></div>
             <select id="avatar-select" class="avatar-select" aria-describedby="avatar-status"></select>
@@ -70,8 +106,6 @@
             <details id="avatar-diagnostics" hidden><summary>模型检查结果</summary><pre id="avatar-diagnostics-text"></pre></details>
           </div>
           <div class="toggle-list" aria-label="显示内容">
-            <label class="toggle-row"><span>人体表面<small>连续蒙皮 / 外形</small></span><button class="switch on" data-layer="surface" role="switch" aria-checked="true" aria-label="人体表面"><i></i></button></label>
-            <label class="toggle-row"><span>解剖骨骼与关节</span><button class="switch" data-layer="skeleton" role="switch" aria-checked="false" aria-label="解剖骨骼与关节"><i></i></button></label>
             <label class="toggle-row"><span>关节坐标轴</span><button class="switch" data-layer="axes" role="switch" aria-checked="false" aria-label="关节坐标轴"><i></i></button></label>
             <label class="toggle-row"><span>地面接触反力</span><button class="switch on" data-layer="grf" role="switch" aria-checked="true" aria-label="地面接触反力"><i></i></button></label>
             <label class="toggle-row"><span>肌腱作用路径<small id="tendon-hint" hidden>当前模型未标定肌腱附着点</small></span><button class="switch on" data-layer="tendons" role="switch" aria-checked="true" aria-label="肌腱作用路径" aria-describedby="tendon-hint"><i></i></button></label>
@@ -85,21 +119,7 @@
               <p id="collision-status" class="collision-status" role="status">通用 Humanoid 模型支持体积约束</p>
               <small class="avatar-help">显示层接触约束；衣物逐帧求平衡，暂不含惯性飘动。肌力与地面反力仍来自原始仿真。</small>
           </section>
-          <section class="dynamics-panel">
-            <div class="section-heading"><div><span class="eyebrow">PHYSICS</span><h2>力学观测</h2></div><span class="unit-tag">实时样本</span></div>
-            <dl class="readouts">
-              <div><dt>垂直地面反力</dt><dd><strong id="grf-z">0</strong><small>N</small></dd></div>
-              <div><dt>总地面反力</dt><dd><strong id="grf-total">0</strong><small>N</small></dd></div>
-              <div><dt>接触点</dt><dd><strong id="contact-count">0</strong><small>处</small></dd></div>
-              <div><dt>重心高度</dt><dd><strong id="com-height">—</strong><small>m</small></dd></div>
-            </dl>
-            <div class="subheading">肌肉机械功率 <small>W</small></div>
-            <div id="power-list" class="power-list"></div>
-            <div class="subheading muscle-heading">代表肌群 <small>激活 · 肌力</small></div>
-            <div id="muscle-list" class="muscle-list"></div>
-            <div class="subheading joint-heading">关节状态 <small>角度 · 速度</small></div>
-            <div id="joint-list" class="joint-list"></div>
-          </section>
+          </details>
           <div class="settings-section">
             <div class="speed-label"><span>播放速度</span><output id="speed-value">1.0×</output></div>
             <input id="speed" type="range" min="0.25" max="2" step="0.25" value="1" aria-label="播放速度" />

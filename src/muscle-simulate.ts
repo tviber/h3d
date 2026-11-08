@@ -232,9 +232,10 @@ function feedbackTargets(
   baseline: Float64Array,
   system: ReturnType<typeof createMuscleSystem>,
   biasTorques: ArrayLike<number>,
+  referenceAt?: (time: number) => ReturnType<typeof sampleTrajectory>,
 ): Float64Array {
   const controller = experiment.feedback!;
-  const reference = sampleTrajectory(controller, time);
+  const reference = referenceAt?.(time) ?? sampleTrajectory(controller, time);
   const targets = new Float64Array(system.dofCount);
   for (const joint of joints) {
     const actuator = actuators.get(joint), gains = controller.gains[joint], jointId = jointIds.get(joint);
@@ -303,7 +304,12 @@ function momentArmFiniteDifferenceMaxError(
   return maximum;
 }
 
-export function simulateMuscleExperiment(mj: Mujoco, model: MjModel, experiment: MuscleExperiment): MuscleRecording {
+export interface MuscleSimulationOptions {
+  /** Time-only excitation: cannot write simulation state. */
+  excitationAt?: (time: number) => Float64Array;
+  referenceAt?: (time: number) => ReturnType<typeof sampleTrajectory>;
+}
+export function simulateMuscleExperiment(mj: Mujoco, model: MjModel, experiment: MuscleExperiment, options: MuscleSimulationOptions = {}): MuscleRecording {
   validateJointTypes(mj, model);
   const joints = Array.from({ length: model.njnt }, (_, id) => mj.mj_id2name(model, mj.mjtObj.mjOBJ_JOINT.value, id));
   const jointIds = new Map(joints.map((name, id) => [name, id]));
@@ -383,12 +389,13 @@ export function simulateMuscleExperiment(mj: Mujoco, model: MjModel, experiment:
     for (let k = 0; k < n; k++) {
       const time = times[k];
       mj.mj_forward(model, data);
-      const openLoopTargets = desiredActivations(experiment.controllers, muscleNames, time);
+      const openLoopTargets = options.excitationAt?.(time) ?? desiredActivations(experiment.controllers, muscleNames, time);
+      if (openLoopTargets.length !== muscleNames.length || !Array.from(openLoopTargets).every(a => Number.isFinite(a) && a >= 0 && a <= 1)) throw new Error('invalid excitation');
       const biasTorques = experiment.feedback
         ? stanceBiasTorques(mj, model, data, supportBodyId, unactuatedDofs, supportJacobianBuffers)
         : undefined;
       const targets = experiment.feedback
-        ? feedbackTargets(mj, model, data, experiment, joints, actuators, jointIds, time, openLoopTargets, system, biasTorques!)
+        ? feedbackTargets(mj, model, data, experiment, joints, actuators, jointIds, time, openLoopTargets, system, biasTorques!, options.referenceAt)
         : openLoopTargets;
       const evaluated = evaluateMuscles(system, data, activation);
       data.ctrl.fill(0);

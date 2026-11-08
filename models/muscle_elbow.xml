@@ -25,7 +25,8 @@
         <site name="elbow"/>
         <site name="wrist" pos="0 0 -0.269" rgba="0.2 0.4 0.9 1"/>
         <site name="hand" pos="0.02 0 -0.32" rgba="0.2 0.4 0.9 1"/>
-        <site name="elbow_flexor_insertion" pos="0.03 0 -0.04"/>
+        <!-- Reduced radial insertion: small anterior offset avoids a spurious flexor reversal near 125 deg. -->
+        <site name="elbow_flexor_insertion" pos="0.005 0 -0.04"/>
         <site name="elbow_extensor_insertion" pos="-0.03 0 -0.04"/>
       </body>
     </body>

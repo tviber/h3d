@@ -15,7 +15,8 @@
     "poses": "node scripts/export-basic-motions.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\"",
-    "smoke": "node src/cli.ts compare --out out/smoke --duration 0.6 --no-png"
+    "smoke": "node src/cli.ts compare --out out/smoke --duration 0.6 --no-png",
+    "train": "node src/train-cli.ts"
   },
   "dependencies": {
     "@mujoco/mujoco": "3.17.0",
