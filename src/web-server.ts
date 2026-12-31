@@ -15,6 +15,8 @@ const MIME_TYPES: Record<string, string> = {
   '.md': 'text/markdown; charset=utf-8',
   '.png': 'image/png',
   '.txt': 'text/plain; charset=utf-8',
+  '.webp': 'image/webp',
+  '.bin': 'application/octet-stream',
 };
 const port = Number(process.env.PORT ?? 4173);
 

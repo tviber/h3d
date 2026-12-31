@@ -1,0 +1,116 @@
+{
+  "schemaVersion": "h3d.booca-manifest.v1",
+  "repo": "https://github.com/marcohildebrandmh-ops/booca-all-sports",
+  "revision": "ba802ff80134aa35f25e3bfe1dfa1e1530120cfe",
+  "attribution": "Motions and muscle data: Booca All Sports, booca.org, CC BY 4.0",
+  "metadata": {
+    "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/app/a/daten.json",
+    "sha256": "41d994a5b2174454543d4a40872a8d88879e993c89d6261dce90089f128acfc8"
+  },
+  "files": [
+    {
+      "file": "booca-male.glb",
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/app/a/muskel/muskel.glb",
+      "sha256": "b0a1338e292468cb7c5e70747b3994e83bdb13e62f93b17daa87dcd15ca2d888",
+      "bytes": 2438780
+    },
+    {
+      "file": "booca-color.webp",
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/app/a/muskel/muskel_c.webp",
+      "sha256": "826eec29a63ba741f852a02605876b2811cd0f430b98323ae0ff36799725543e",
+      "bytes": 946194
+    },
+    {
+      "file": "booca-normal.webp",
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/app/a/muskel/muskel_n.webp",
+      "sha256": "92fc9863aabf99d37e07b9d738d9c5a4d41ef9d161822030b0c391965747b2f8",
+      "bytes": 258142
+    },
+    {
+      "file": "booca-map.bin",
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/app/a/karte.bin",
+      "sha256": "9b45065c27d51d0c7b63a46852bfccb548fbfbce5478e949b3f58011260e861a",
+      "bytes": 155020
+    },
+    {
+      "file": "booca-LICENSE",
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "bytes": 11358
+    },
+    {
+      "file": "booca-LICENSE-DATA",
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/LICENSE-DATA",
+      "sha256": "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411",
+      "bytes": 18657
+    },
+    {
+      "file": "booca-NOTICE",
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/NOTICE",
+      "sha256": "a0382f1c5dda665fbe387eba598d76c2cd7bab88b2a3e91d88544f9aad62e46b",
+      "bytes": 974
+    },
+    {
+      "file": "booca-THIRD_PARTY.md",
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/THIRD_PARTY.md",
+      "sha256": "293b90e996914faafcae71905adc3c19ab75175ba2a9d170e0145686cc546eec",
+      "bytes": 4674
+    }
+  ],
+  "motions": [
+    {
+      "id": "kniebeuge",
+      "name": "杠铃深蹲",
+      "duration": 3.4,
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/app/a/clips/kniebeuge.bin",
+      "sourceSha256": "e219e48ac32f9935f48669cf11cc668682b85efd21dedbdebcbfa695ede746ea",
+      "file": "motions/kniebeuge.json",
+      "sha256": "99b7a15f713346acdfa2e08e9744a72256c6f2fb2c32008aeeb130327f8c1ca1"
+    },
+    {
+      "id": "ca_muscleup",
+      "name": "双力臂",
+      "duration": 3.3,
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/app/a/clips/ca_muscleup.bin",
+      "sourceSha256": "1247cb4d296b81e1ff62da916265cbfc1d75b00bf57f00da0ced01c195158eba",
+      "file": "motions/ca_muscleup.json",
+      "sha256": "97b2f7f6da13de905b1e4d3d12e69cb574e1eaad8458572512a8f82ae34395a8"
+    },
+    {
+      "id": "ca_frontlever",
+      "name": "前水平",
+      "duration": 6.4,
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/app/a/clips/ca_frontlever.bin",
+      "sourceSha256": "2c473ab9601d309b2c27b75a0cc1d213198ee9132c0246d729479ab164f6dc03",
+      "file": "motions/ca_frontlever.json",
+      "sha256": "0215b24865e3889b21ae0ccf388376dbce9f7e4e45baaf2155b84e4a6d417e1e"
+    },
+    {
+      "id": "tu_handstand",
+      "name": "倒立",
+      "duration": 4.9,
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/app/a/clips/tu_handstand.bin",
+      "sourceSha256": "8eaa69f83bdfc658bbbf35ea93d51f616793727b1fd8e84e5992283e66a6bcfa",
+      "file": "motions/tu_handstand.json",
+      "sha256": "fad40a10057eaff1523a2fb9173307ef9c4b1662a167f81b7d907be73451df06"
+    },
+    {
+      "id": "vorhand",
+      "name": "网球正手",
+      "duration": 2,
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/app/a/clips/vorhand.bin",
+      "sourceSha256": "9cb8ad1694dec04530388f534057f17b049f0ae590a55fd06f7f6269eb4966de",
+      "file": "motions/vorhand.json",
+      "sha256": "588cf4776a963a14dee301dab5119c6699620473d2b9bd851f12fd75c88347bb"
+    },
+    {
+      "id": "gw_reissen",
+      "name": "抓举",
+      "duration": 4,
+      "source": "https://github.com/marcohildebrandmh-ops/booca-all-sports/blob/ba802ff80134aa35f25e3bfe1dfa1e1530120cfe/app/a/clips/gw_reissen.bin",
+      "sourceSha256": "8d0f293f006631808a595b4567459ae4fac8f350728ba07b6b29a5262486cb67",
+      "file": "motions/gw_reissen.json",
+      "sha256": "b502a82f4538c6afe81bcc21fc3f27009efcde6b0a3ed1a3739a5a5148594efb"
+    }
+  ]
+}
