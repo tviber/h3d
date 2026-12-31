@@ -11,6 +11,54 @@ h3d 是以肌肉骨骼动力学与控制为主线的研究原型，使用 MuJoCo
 - A/B/C 力矩脉冲实验、PNG 报告生成器与 Three.js 查看器是独立外围工具，不被核心肌肉模拟模块导入。
 - 肌肉与刚体正向动力学依赖官方 MuJoCo WASM 绑定 `@mujoco/mujoco`；Three.js 查看器显示人模和动作，并可执行显示层避碰及衣物准静态约束，不参与 MuJoCo 的控制和正向积分。PNG 报告生成器也不参与仿真。
 
+## 动作工作室
+
+```sh
+npm ci
+npm run web
+```
+
+打开 http://127.0.0.1:4173/。动作库包括原来的四组肌骨仿真、五个基础动作设计，以及来自 Booca 的六个参考动作：杠铃深蹲、双力臂、前水平、倒立、网球正手、抓举。点击参考分类即可使用。
+
+- 仿真动作可以切换到 Booca 肌肉人模，用现有模型的激活通道着色。蓝至红为模型激活由低到高，灰色表示未建模肌群；合并肌群取已建模分量最大激活，双腿共享控制的模型不会伪装成独立的左右腿数据。
+- 参考动作使用 Booca 66 骨原始局部旋转与根位移，附有阶段、来源和参考肌群资料，器械是按源轨迹显示的示意几何。参考肌群百分比不是 h3d 模拟结果，也不是用户的实测数据。
+- 参考动作面板可从当前姿态新建手工动作、添加或删去关键帧、编辑骨骼局部旋转和根位移、减少密集关键帧、撤销/重做。新动作与原始参考分离；任何修改都会清除原参考肌群资料和器械轨迹。手工动作独立保存在浏览器 IndexedDB，可导出 JSON 作为备份；切换设备需要导入，撤销历史只在当前编辑会话保留。
+- 几何质检报告骨骼旋转跳变、循环首尾差异等提示；有明确支撑区间时 CLI 可检查支撑点漂移。姿态比较按相同骨架、相对时间对齐，显示局部旋转、关节几何角度和根位移差异，不用作动作评分或生理学验证。
+
+参考/手工动作文件采用 `h3d.reference-motion.v1`，与 `h3d.motion.v1` 仿真记录独立。原 human3d 的 chibi 骨架文件使用不同绑定姿态和关节名称，不自动套用在 Booca 骨架上。动作编辑器目前限于匹配的原生 Booca 骨架；通用 GLB 模型仍可用于原有仿真及动作设计查看器。未加入视频识别、全身逆动力学或用户个体姿态评分。
+
+### 本地动作工具与研究接口
+
+```sh
+# 查看可用操作
+node scripts/reference-motion.mjs --help
+
+# 对参考动作做几何测量、检查
+node scripts/reference-motion.mjs measure web/reference/assets/motions/ca_muscleup.json
+node scripts/reference-motion.mjs check web/reference/assets/motions/ca_muscleup.json
+
+# 生成新的独立编辑文件（不会覆盖原文件）
+mkdir -p out
+node scripts/reference-motion.mjs new web/reference/assets/motions/tu_handstand.json out/my-motion.json --time 1.2 --duration 2
+node scripts/reference-motion.mjs insert out/my-motion.json out/my-motion-with-key.json --time 1
+node scripts/reference-motion.mjs rotate out/my-motion-with-key.json out/my-motion-edited.json --time 1 --bone m_LeftArm --axis x --degrees 10
+```
+
+这些 CLI 接口可以由本地 Agent 调用，输出为 JSON，编辑后使用查看器检查，不需要部署 MCP 或把个人数据发送至外部服务。
+
+独立的参考轨迹跟踪研究工具将明确映射到 MJCF 坐标的关节角作为现有反馈控制器目标，并运行肌肉驱动的 MuJoCo 正向动力学，而非写入关节位置播放动画。
+
+```sh
+node src/reference-target.ts --help
+node src/reference-target.ts --demo
+node src/reference-target.ts --booca-squat --limit-policy clamp
+node src/reference-target.ts --booca-squat --full-sagittal --limit-policy clamp
+```
+
+输出包含目标与实际轨迹误差、模型关节范围及执行器饱和等诊断；显式限幅会单独记录。完整矢状面目标的实验结果及复现方式见 [参考轨迹跟踪实验](docs/reference-tracking.md)。该实验仅用于研究当前降阶模型与控制器的表现，不表示可以重现真实杠铃负载或其他三维参考运动。
+
+Booca 数据、肌肉人模、转换过程和署名见 [Booca 参考资产说明](docs/booca-reference-assets.md)。代码 Apache-2.0，Booca 模型与动作资料遵循 CC BY 4.0 及随附第三方条款；装备外观为简化示意。日常查看器与 CI 不联网下载上游资料。
+
 ## v0.0.1 范围
 
 已完成：
@@ -38,13 +86,13 @@ v0.0.1 的五自由度球拍模型仍是理想力矩电机模型；下面新增�
 
 Physics Simulation 负责浮动根部和关节的正向动力学、足底接触、地面反力与肌肉功率。动作文件包含身体测点、重心、关节状态、肌肉激活与肌力、总及分足地面反力、压力中心、接触点、肌腱三维路径、区域肌肉功率和动作阶段；`h3d.motion.v1` 的可选 `rig.coordinateFrame`、`rig.bodies` 与 `samples[].bodies` 还提供坐标约定、刚体绑定姿态和逐帧位置/四元数。
 
-核心肌肉模块只依赖 MuJoCo、肌肉模型和控制模块。独立的 CLI 适配层将仿真记录转换为版本化的 `h3d.motion.v1` JSON；Three.js 查看器只读取该文件，不加载 MuJoCo，也不参与仿真控制或正向动力学，显示层的可选接触约束不会回写仿真。A/B/C 球拍实验、PNG 图表生成器和查看器都不属于核心肌肉模块的依赖。
+核心肌肉模块只依赖 MuJoCo、肌肉模型和控制模块。独立的 CLI 适配层将仿真记录转换为版本化的 `h3d.motion.v1` JSON；Three.js 查看器读取仿真记录与独立参考动作文件，不加载 MuJoCo，也不参与仿真控制或正向动力学，显示层的可选接触约束不会回写仿真。A/B/C 球拍实验、PNG 图表生成器和查看器都不属于核心肌肉模块的依赖。
 
 ### Avatar 适配器与动作格式
 
 查看器默认载入 MakeHuman CC0 蒙皮人模，也可切换到简化连杆。`AvatarAdapter` 将标准人体角色映射到 Profile 指定的显示骨骼，并处理 MuJoCo 到 Three.js 的坐标转换、绑定姿态校准、上/下肢重定向和未建模关节的默认姿态。重定向只更新显示骨骼旋转及根骨位移，不改变物理记录；替换为其他 GLB/GLTF/VRM 人模时，需要提供该模型的 Profile、骨骼元数据和许可来源。
 
-右侧“选择模型”下拉框包含 MakeHuman、CesiumMan 和短腿比例的 KayKit Knight。后两者共用通用 `HumanoidRetargeter`，从 GLB 提取并校验骨架，保留原材质和权重，按自身骨长播放相同动作。点击“导入模型”选择 GLB，可同时选择 v2 配置 JSON；“保存配置”导出骨骼映射与带资产摘要的标定报告。已支持绑定姿态校准、比例重定向和单足底接触约束；复杂衣服碰撞及真实 Tripo 当前绑骨输出仍待验收。详细格式、使用方式和限制见 [通用 Humanoid 适配方案](docs/avatar-retargeting.md)。
+右侧“选择模型”下拉框包含 MakeHuman、Booca 肌肉人体、CesiumMan 和短腿比例的 KayKit Knight。后两者共用通用 `HumanoidRetargeter`，从 GLB 提取并校验骨架，保留原材质和权重，按自身骨长播放相同动作。点击“导入模型”选择 GLB，可同时选择 v2 配置 JSON；“保存配置”导出骨骼映射与带资产摘要的标定报告。已支持绑定姿态校准、比例重定向和单足底接触约束；复杂衣服碰撞及真实 Tripo 当前绑骨输出仍待验收。详细格式、使用方式和限制见 [通用 Humanoid 适配方案](docs/avatar-retargeting.md)。
 
 四组动作均可在模型间切换：`single-elbow`、`shoulder-elbow`、`squat-to-stand`、`countermovement-drive`。当前物理模型仍是降阶模型：上肢实验只驱动右侧肩肘链，下肢实验共享左右腿的矢状面运动；其他手指、足趾、肩胛和侧向自由度由显示姿态补足，不代表新增的物理自由度。
 

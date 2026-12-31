@@ -4,6 +4,12 @@ import { mjVecToThree } from './avatar/avatar-adapter.js';
 import { AVATAR_PROFILES, MAKEHUMAN_DEFAULT_PROFILE } from './avatar/avatar-profile.js';
 import { createHumanoidProfile, loadAvatarProfile, disposeAvatar, PROFILE_SCHEMA } from './avatar/avatar-loader.js';
 import { createBasicMotionClips } from './avatar/basic-motions.js';
+import { validateReferenceMotion, sampleReferenceMotion, loadBundledReferences } from './reference/motion.js';
+import { BOOCA_AVATAR_ID, BOOCA_AVATAR_PROFILE, loadBoocaAvatar } from './reference/booca-avatar.js';
+import { mountReferenceEditor } from './reference/editor.js';
+import { updateNativePanel, renderReferenceCheck, renderReferenceComparison, loadReferenceRig, referenceBodyBounds } from './reference/panel.js';
+import { createReferencePropsView } from './reference/props-view.js';
+import { readManualLibrary, writeManualMotion, removeManualMotion } from './reference/storage.js';
 
 const canvas = document.querySelector('#scene');
 const loading = document.querySelector('#loading');
@@ -23,6 +29,20 @@ const yAxis = new THREE.Vector3(0, 1, 0);
 
 let scene, renderer, camera, controls, avatarAdapter, skeletonHelper;
 let clips = [], clip = null, time = 0, playing = false, loop = true;
+let physicalAvatarSelection = MAKEHUMAN_DEFAULT_PROFILE.id;
+let physicalLoop = true;
+let nativeLoadError = null;
+let propsView = null;
+let propsVisible = true;
+const sessionGeneratedIds = new Set();
+let referenceEditor = null;
+let libraryFilter = 'all';
+let heatmapEnabled = true;
+const isReference = (value) => value?.schemaVersion === 'h3d.reference-motion.v1';
+const isAuthored = (value) => value?.rig?.kind === 'authored-humanoid';
+const isPhysical = (value) => value && !isReference(value) && !isAuthored(value);
+const titleOf = (value) => isReference(value) ? value.name : value.label;
+const sourceOf = (value) => isReference(value) ? value.provenance.kind === 'manual' ? 'manual' : 'reference' : isAuthored(value) ? 'manual' : 'physics';
 let lastFrame = 0, lastPanelUpdate = 0, cameraDistance = 3.15;
 let avatarSelection = MAKEHUMAN_DEFAULT_PROFILE.id;
 let avatarFallbackReason = null;
@@ -124,6 +144,8 @@ function createRenderer() {
   scene.add(groundShadow);
 
   scene.add(simplifiedGroup, physicalSkeletonGroup, axesGroup, tendonGroup);
+  propsView = createReferencePropsView(scene);
+  propsView.setVisible(false);
   resizeRenderer();
   window.addEventListener('resize', resizeRenderer);
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resizeRenderer).observe(canvas.parentElement);
@@ -293,24 +315,27 @@ function updateGroundForces(frame) {
 }
 
 function syncVisibility() {
+  const native = isReference(clip);
   for (const [id, entry] of avatarCache) {
     if (entry.adapter) entry.adapter.model.visible = id === avatarSelection && layerState.surface;
     if (entry.helper) entry.helper.visible = id === avatarSelection && layerState.skeleton;
-    entry.adapter?.collision?.setDebugVisible(id === avatarSelection && layerState.volumes);
+    entry.adapter?.collision?.setDebugVisible(!native && id === avatarSelection && layerState.volumes);
   }
-  simplifiedGroup.visible = !avatarAdapter && layerState.surface;
-  physicalSkeletonGroup.visible = !avatarAdapter && layerState.skeleton;
-  axesGroup.visible = layerState.axes;
-  // Source-space muscle paths have no attachment calibration on retargeted
-  // avatars. Bone motion mapping alone cannot place these anatomical paths.
-  const tendonsSupported = avatarRegistry.get(avatarSelection)?.schemaVersion !== PROFILE_SCHEMA;
+  simplifiedGroup.visible = !native && !avatarAdapter && layerState.surface;
+  physicalSkeletonGroup.visible = !native && !avatarAdapter && layerState.skeleton;
+  axesGroup.visible = !native && layerState.axes;
+  const tendonsSupported = !native && avatarRegistry.get(avatarSelection)?.schemaVersion !== PROFILE_SCHEMA;
   tendonGroup.visible = layerState.tendons && tendonsSupported;
-  const tendonButton = document.querySelector('[data-layer="tendons"]');
-  tendonButton.disabled = !tendonsSupported;
-  tendonButton.classList.toggle('on', tendonGroup.visible);
-  tendonButton.setAttribute('aria-checked', String(tendonGroup.visible));
-  document.querySelector('#tendon-hint').hidden = tendonsSupported;
-  const collision = avatarAdapter?.collision;
+  for (const key of ['axes', 'grf', 'tendons']) {
+    const button = document.querySelector(`[data-layer="${key}"]`);
+    const supported = key === 'tendons' ? tendonsSupported : !native;
+    button.disabled = !supported;
+    button.classList.toggle('on', supported && layerState[key]);
+    button.setAttribute('aria-checked', String(supported && layerState[key]));
+  }
+  if (native) for (const arrow of forceArrows) arrow.visible = false;
+  document.querySelector('#tendon-hint').hidden = native || tendonsSupported;
+  const collision = native ? null : avatarAdapter?.collision;
   const bodyButton = document.querySelector('#collision-enabled');
   const clothButton = document.querySelector('#cloth-enabled');
   const volumeButton = document.querySelector('[data-layer="volumes"]');
@@ -326,7 +351,33 @@ function syncVisibility() {
   volumeButton.setAttribute('aria-checked', String(Boolean(collision && layerState.volumes)));
   setText('#cloth-hint', hasGarments ? '衣物可弯曲，固定缝口跟随骨架' : '此模型尚未配置独立衣物网格');
   avatarSelect.value = avatarSelection;
+  avatarSelect.disabled = native;
+  document.querySelector('#avatar-files').disabled = native;
+  document.querySelector('label[for="avatar-files"]').classList.toggle('disabled-label', native);
   avatarSelect.setAttribute('aria-busy', String(Boolean(avatarCache.get(avatarSelection)?.loading)));
+  document.querySelector('#native-panel').hidden = !native;
+  document.querySelector('.dynamics-panel').hidden = native;
+  document.querySelector('.collision-panel').hidden = native;
+  const hasProps = native && !!clip.props?.length;
+  document.querySelector('#reference-props-row').hidden = !hasProps;
+  document.querySelector('#reference-props-toggle').classList.toggle('on', propsVisible);
+  document.querySelector('#reference-props-toggle').setAttribute('aria-checked', String(propsVisible));
+  propsView?.setVisible(hasProps && propsVisible);
+  updateHeatmapControls();
+}
+
+function updateHeatmapControls() {
+  const native = isReference(clip);
+  const enabled = avatarSelection === BOOCA_AVATAR_ID && !!avatarAdapter?.setHeatmap;
+  const row = document.querySelector('#heatmap-row');
+  row.hidden = !enabled;
+  const mode = native ? (clip.provenance.kind === 'manual' || !clip.referenceMuscles?.length ? 'off' : 'reference') : isPhysical(clip) ? 'simulation' : 'off';
+  const available = enabled && mode !== 'off';
+  const button = document.querySelector('#heatmap-toggle');
+  button.disabled = !available;
+  button.classList.toggle('on', available && heatmapEnabled);
+  button.setAttribute('aria-checked', String(available && heatmapEnabled));
+  setText('#heatmap-source', mode === 'simulation' ? '模型仿真肌肉激活 · 未建模肌群不着色' : mode === 'reference' ? '参考肌群数据 · 非个体测量' : '编辑 / 动作设计无有效肌群数据');
 }
 
 function activationColor(value) {
@@ -353,6 +404,7 @@ function mixBodies(a = {}, b = {}, alpha) {
 }
 
 function sampleAt(activeClip, seconds) {
+  if (isReference(activeClip)) return sampleReferenceMotion(activeClip, seconds);
   const samples = activeClip.samples;
   let lo = 0, hi = samples.length - 1;
   while (lo < hi) {
@@ -432,9 +484,14 @@ function updatePanel(activeClip, frame, now) {
   lastPanelUpdate = now;
   setText('#time-readout', `${frame.time.toFixed(3)} / ${activeClip.duration.toFixed(3)} s`);
   scrubber.value = String(frame.time / activeClip.duration);
-  const phase = activeClip.phases.find((item) => frame.time >= item.start && frame.time <= item.end);
-  setText('#phase-readout', phase?.label ?? '动作结束');
-  if (activeClip.rig.kind === 'authored-humanoid') {
+  const phase = activeClip.phases.find((item, i) => frame.time >= item.start && (isReference(activeClip) ? frame.time < item.end || (i === activeClip.phases.length - 1 && frame.time <= item.end) : frame.time <= item.end));
+  setText('#phase-readout', phase?.label ?? phase?.name ?? (frame.time >= activeClip.duration ? '动作结束' : ''));
+  if (isReference(activeClip)) {
+    referenceEditor?.sync(frame.time);
+    updateNativePanel(activeClip, frame);
+    return;
+  }
+  if (isAuthored(activeClip)) {
     for (const id of ['grf-z','grf-total','contact-count','com-height']) setText(`#${id}`,'—');
     for (const id of ['power-list','muscle-list','joint-list']) document.querySelector(`#${id}`).replaceChildren();
     return;
@@ -488,6 +545,9 @@ function updatePanel(activeClip, frame, now) {
 }
 
 function describeClip(activeClip) {
+  if (isReference(activeClip)) return activeClip.provenance.kind === 'manual'
+    ? {description:'独立可编辑的骨骼运动学动作。修改不会回写来源或生成力学数据。',focus:['手工编辑','可撤销','非物理仿真']}
+    : {description:'Booca 参考动作，按原生骨骼姿态和根节点位置播放。其肌肉资料与动画均非本项目物理仿真。',focus:['参考动作','骨骼姿态','动作阶段']};
   if (activeClip.provenance?.kind === 'authored-kinematic') return {description:`参考 Shisei ${activeClip.provenance.poseId} 的动态设计稿：缓入、停留、返回；按角色自身骨长求解。未计算肌力、接触力或动态平衡。`,focus:['动作设计预览','关键帧过渡','足底约束']};
   if (activeClip.id === 'squat-to-stand') return { description: '从深蹲位开始，依靠髋、膝、踝肌群伸展起立。足底接触反力由 MuJoCo 接触求解得到。', focus: ['髋膝伸展', '重心控制', '足底支撑'] };
   if (activeClip.id === 'countermovement-drive') return { description: '先快速下沉，再通过髋膝踝伸展完成蹬伸，回到双足支撑。', focus: ['反向动作', '肌肉协同', '地面反力'] };
@@ -497,64 +557,244 @@ function describeClip(activeClip) {
 }
 
 function updateAvatarLoading() {
-  if (clip) loading.classList.add('hidden');
+  if (!clip) return;
+  if (isReference(clip) && !avatarAdapter) {
+    loading.querySelector('strong').textContent = nativeLoadError ? '原生骨架载入失败' : '正在载入肌肉人模';
+    loading.querySelector('p').textContent = nativeLoadError ?? '参考动作需要匹配的原生骨架。';
+    loading.classList.remove('hidden');
+  } else loading.classList.add('hidden');
 }
 
-function setClip(index) {
-  clip = clips[index];
-  time = 0; playing = false; lastFrame = 0;
-  playButton.textContent = '▶';
-  playButton.setAttribute('aria-label', '播放动作');
-  scrubber.value = '0';
-  setText('#clip-title', clip.label);
-  const authored = clip.rig.kind === 'authored-humanoid';
-  setText('#clip-subtitle', authored ? '动作设计预览 · 人工关键帧 · 非物理仿真' : clip.rig.kind === 'lower-body' ? '骨盆 · 躯干 · 下肢 · 地面接触' : '肌肉驱动 · MuJoCo 正向动力学');
+function renderMotionList() {
+  const list = document.querySelector('#motion-list'); list.replaceChildren();
+  clips.forEach((item, i) => {
+    if (libraryFilter !== 'all' && sourceOf(item) !== libraryFilter) return;
+    const button = document.createElement('button'); button.className = `motion-row${item === clip ? ' selected' : ''}`;
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(item === clip));
+    const number = document.createElement('span'); number.className = 'motion-number'; number.textContent = String(i + 1).padStart(2, '0');
+    const label = document.createElement('span'); label.className = 'motion-label'; label.textContent = titleOf(item);
+    const detail = document.createElement('small');
+    detail.textContent = isReference(item) ? item.provenance.kind === 'manual' ? '手工动作 · 运动学' : 'BOOCA · 参考动作' : isAuthored(item) ? '动作设计 · 运动学' : item.rig.kind === 'lower-body' ? '浮动基座 · 接触' : item.rig.kind === 'elbow' ? '1 DOF · 2 MUSCLES' : '2 DOF · 4 MUSCLES';
+    label.append(detail); button.append(number, label); button.addEventListener('click', () => setClip(i)); list.append(button);
+  });
+  if (!list.children.length) {
+    const empty = document.createElement('p'); empty.className = 'library-empty'; empty.textContent = '该分类暂无动作。'; list.append(empty);
+  }
+  setText('#clip-count', String(clips.length).padStart(2, '0'));
+  document.querySelectorAll('[data-library-filter]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.libraryFilter === libraryFilter)));
+}
+
+function renderClipMetadata() {
+  const native = isReference(clip), authored = isAuthored(clip);
+  setText('#clip-title', titleOf(clip));
+  setText('#clip-subtitle', native ? (clip.provenance.kind === 'manual' ? '手工动作 · 骨骼关键帧 · 非物理仿真' : 'Booca 参考动作 · 运动学 · 非物理仿真') : authored ? '动作设计预览 · 人工关键帧 · 非物理仿真' : clip.rig.kind === 'lower-body' ? '骨盆 · 躯干 · 下肢 · 地面接触' : '肌肉驱动 · MuJoCo 正向动力学');
   const copy = describeClip(clip);
   setText('#motion-description', copy.description);
   const focus = document.querySelector('#focus-list'); focus.replaceChildren();
   copy.focus.forEach((tag) => { const item = document.createElement('span'); item.textContent = tag; focus.append(item); });
-
-  const list = document.querySelector('#motion-list'); list.replaceChildren();
-  clips.forEach((item, i) => {
-    const button = document.createElement('button'); button.className = `motion-row${i === index ? ' selected' : ''}`;
-    button.setAttribute('aria-pressed', String(i === index));
-    const number = document.createElement('span'); number.className = 'motion-number'; number.textContent = String(i + 1).padStart(2, '0');
-    const label = document.createElement('span'); label.className = 'motion-label'; label.textContent = item.label;
-    const detail = document.createElement('small'); detail.textContent = item.rig.kind === 'authored-humanoid' ? 'POSE STUDY · KINEMATIC' : item.rig.kind === 'lower-body' ? 'FLOATING BASE · CONTACT' : item.rig.kind === 'elbow' ? '1 DOF · 2 MUSCLES' : '2 DOF · 4 MUSCLES';
-    label.append(detail); button.append(number, label); button.addEventListener('click', () => setClip(i)); list.append(button);
-  });
-  setText('#clip-count', String(clips.length).padStart(2, '0'));
-  setText('#motion-source-label', authored ? '人工动作设计' : 'MuJoCo 肌骨仿真');
-  setText('#model-label', authored ? '关键帧设计 · 未计算动力学' : `${clip.rig.jointNames.length} 个自由度 · ${clip.rig.muscles.length} 块肌肉`);
-  setText('#data-status', `${clip.samples.length} 帧 · dt ${(clip.timestep ?? 0).toFixed(3)} s`);
-  setText('#playback-label', authored ? 'h3d · 动作设计预览' : 'h3d · 肌肉机制实验');
-  if (authored && (!avatarAdapter || !avatarAdapter.authoredPose)) setAvatar('makehuman-generic');
-
+  renderMotionList();
+  setText('#motion-source-label', native ? (clip.provenance.kind === 'manual' ? '本地手工动作' : 'Booca 参考数据') : authored ? '人工动作设计' : 'MuJoCo 肌骨仿真');
+  setText('#model-label', native ? `${clip.bones.length} 根骨骼 · 原生运动学` : authored ? '关键帧设计 · 未计算动力学' : `${clip.rig.jointNames.length} 个自由度 · ${clip.rig.muscles.length} 块肌肉`);
+  setText('#data-status', native ? `${clip.frames.length} 个姿态` : `${clip.samples.length} 帧 · dt ${(clip.timestep ?? 0).toFixed(3)} s`);
+  document.querySelector('#reference-delete').hidden = !native || clip.provenance.kind !== 'manual';
+  setText('#playback-label', native ? 'h3d · 骨骼动作工作室' : authored ? 'h3d · 动作设计预览' : 'h3d · 肌肉机制实验');
   const markers = document.querySelector('#phase-markers'); markers.replaceChildren();
   clip.phases.forEach((phase) => {
-    const button = document.createElement('button'); button.textContent = phase.label;
-    button.style.left = `${phase.start / clip.duration * 100}%`; button.title = `跳至 ${phase.label}`;
-    button.addEventListener('click', () => { setPlaying(false); time = phase.start; renderFrame(sampleAt(clip, time)); updatePanel(clip, sampleAt(clip, time), performance.now() + 100); });
+    const button = document.createElement('button'); button.type = 'button'; button.textContent = phase.label ?? phase.name;
+    button.style.left = `${phase.start / clip.duration * 100}%`; button.title = `跳至 ${button.textContent}`;
+    button.addEventListener('click', () => seekTo(phase.start));
     markers.append(button);
   });
-  buildClipVisuals(clip);
-  controls.target.set(0, clip.rig.kind === 'lower-body' ? 0.86 : 1.0, 0);
-  cameraDistance = clip.rig.kind === 'lower-body' ? 2.65 : 3.1;
-  setCamera('threeQuarter');
-  updateAvatarLoading();
+  updateHeatmapControls();
+}
+
+function seekTo(seconds) {
+  if (!clip) return;
+  setPlaying(false);
+  time = Math.max(0, Math.min(clip.duration, seconds));
   const frame = sampleAt(clip, time);
   renderFrame(frame);
   updatePanel(clip, frame, performance.now() + 100);
 }
 
-function acceptMotionSet(value) {
-  if (value.schemaVersion === 'h3d.motion-set.v1' && Array.isArray(value.clips)) clips = value.clips;
-  else if (value.schemaVersion === 'h3d.motion.v1') clips = [value];
-  else throw new Error('不支持的动作 JSON 格式');
-  if (!clips.length || clips.some((item) => item.schemaVersion !== 'h3d.motion.v1' || !Array.isArray(item.samples) || !item.samples.length)) {
-    throw new Error('动作文件没有可播放的样本');
+function setLoop(value) {
+  loop = Boolean(value);
+  const button = document.querySelector('#loop');
+  button.classList.toggle('on', loop);
+  button.setAttribute('aria-checked', String(loop));
+}
+
+function setClip(index) {
+  const next = clips[index];
+  if (!next) return;
+  const wasNative = isReference(clip);
+  if (!wasNative && isReference(next)) {
+    physicalAvatarSelection = avatarSelection;
+    physicalLoop = loop;
   }
-  setClip(0);
+  referenceEditor?.destroy();
+  referenceEditor = null;
+  sessionGeneratedIds.clear();
+  nativeLoadError = null;
+  clip = next;
+  time = 0; playing = false; lastFrame = 0; lastAvatarPose = null;
+  playButton.textContent = '▶';
+  playButton.setAttribute('aria-label', '播放动作');
+  scrubber.value = '0';
+  renderClipMetadata();
+  const native = isReference(clip);
+  if (native) {
+    setLoop(clip.loop);
+    clearGroup(simplifiedGroup); clearGroup(physicalSkeletonGroup);
+    simplifiedParts = []; skeletonParts = [];
+    propsView?.setClip(clip);
+    setAvatar(BOOCA_AVATAR_ID);
+    controls.target.set(0, 0.95, 0); cameraDistance = 3.1;
+    mountEditor();
+    renderReferenceCheck(clip, clips, false, seekTo);
+  } else {
+    propsView?.setClip(null);
+    if (wasNative) { setLoop(physicalLoop); setAvatar(physicalAvatarSelection); }
+    if (isAuthored(clip) && (!avatarAdapter || !avatarAdapter.authoredPose)) setAvatar('makehuman-generic');
+    buildClipVisuals(clip);
+    controls.target.set(0, clip.rig.kind === 'lower-body' ? 0.86 : 1.0, 0);
+    cameraDistance = clip.rig.kind === 'lower-body' ? 2.65 : 3.1;
+  }
+  syncVisibility();
+  controls.maxDistance = native ? 16 : 8;
+  setCamera('threeQuarter');
+  updateAvatarLoading();
+  seekTo(0);
+  if (native) fitView();
+}
+
+function validatePhysicalSet(value) {
+  const incoming = value.schemaVersion === 'h3d.motion-set.v1' && Array.isArray(value.clips) ? value.clips
+    : value.schemaVersion === 'h3d.motion.v1' ? [value] : null;
+  const object = item => item && typeof item === 'object' && !Array.isArray(item);
+  const vector = (item, size) => Array.isArray(item) && item.length === size && item.every(Number.isFinite);
+  const vectors = item => object(item) && Object.values(item).every(value => vector(value, 3));
+  const stateMap = (item, fields) => object(item) && Object.values(item).every(value => object(value) && fields.every(field => Number.isFinite(value[field])));
+  if (!incoming?.length || incoming.some(item => {
+    if (item.schemaVersion !== 'h3d.motion.v1' || !item.rig || !Array.isArray(item.samples) || !item.samples.length || !Number.isFinite(item.duration) || item.duration <= 0
+      || typeof item.label !== 'string' || !Array.isArray(item.phases) || item.phases.some(p => !p || !Number.isFinite(p.start) || !Number.isFinite(p.end) || p.start > p.end || p.start < 0 || p.end > item.duration + 1e-5)
+      || !Array.isArray(item.rig.segments) || item.rig.segments.some(seg => !seg || !Number.isFinite(seg.radius) || seg.radius < 0 || typeof seg.from !== 'string' || typeof seg.to !== 'string')
+      || !Array.isArray(item.rig.muscles) || item.rig.muscles.some(m => !m || typeof m.name !== 'string')
+      || !Array.isArray(item.rig.jointNames) || !vectors(item.rig.staticPositions)) return true;
+    let previous = -Infinity;
+    return item.samples.some(frame => {
+      if (!frame || !Number.isFinite(frame.time) || frame.time <= previous || frame.time < 0 || frame.time > item.duration + 1e-5) return true;
+      previous = frame.time;
+      return !vectors(frame.positions) || !stateMap(frame.joints, ['angle','velocity']) || !stateMap(frame.muscles, ['activation','force','length'])
+        || (frame.bodies !== undefined && (!object(frame.bodies) || Object.values(frame.bodies).some(body => !vector(body?.position,3) || !vector(body?.quaternion,4))))
+        || (frame.com !== undefined && !vector(frame.com,3))
+        || (frame.contacts !== undefined && (!Array.isArray(frame.contacts) || frame.contacts.some(c => !c || !vector(c.position,3) || !vector(c.force,3))))
+        || (frame.tendonPaths !== undefined && (!object(frame.tendonPaths) || Object.values(frame.tendonPaths).some(path => !Array.isArray(path) || path.some(p => !vector(p,3)))))
+        || (frame.grf !== undefined && (!vector(frame.grf?.force,3) || !Number.isFinite(frame.grf.contactCount) || (frame.grf.centerOfPressure != null && !vector(frame.grf.centerOfPressure,3))))
+        || (frame.regionalPower !== undefined && (!object(frame.regionalPower) || !Object.values(frame.regionalPower).every(Number.isFinite)));
+    });
+  })) throw new Error('动作文件没有可播放的样本或格式不完整');
+  return incoming;
+}
+function acceptMotionSet(value, replace = false) {
+  const incoming = isReference(value) ? [validateReferenceMotion(value)] : validatePhysicalSet(value);
+  // Importing an exported native clip must not overwrite a saved manual clip
+  // or the bundled source with the same ID. Keep the incoming file as a copy.
+  if (!replace && isReference(value) && clips.some(item => item.id === incoming[0].id)) {
+    const item=incoming[0];
+    const unique=globalThis.crypto?.randomUUID?.() ?? `import-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    incoming[0]=validateReferenceMotion({...item,id:unique,name:item.name.slice(0,248)+'（导入）'});
+  }
+  const ids = new Set();
+  const existing = replace ? [] : clips;
+  for (const item of incoming) {
+    if (!item.id || ids.has(item.id) || existing.some(old => old.id === item.id)) throw new Error('动作 ID 已存在，请重新命名或导出副本');
+    ids.add(item.id);
+  }
+  const before = { clips, clip, time, playing, libraryFilter, loop };
+  try {
+    clips = [...existing, ...incoming];
+    libraryFilter = 'all';
+    setClip(clips.length - incoming.length);
+  } catch (error) {
+    clips = before.clips; libraryFilter = before.libraryFilter;
+    const index = clips.indexOf(before.clip);
+    if (index >= 0) {
+      setClip(index);
+      seekTo(before.time);
+      setLoop(before.loop);
+      setPlaying(before.playing);
+    } else clip = null;
+    throw error;
+  }
+  for (const item of incoming) if (isReference(item) && item.provenance.kind === 'manual') persistManual(item);
+}
+function localNotice(message) { setText('#local-status', message); }
+function persistManual(value) {
+  void writeManualMotion(value).then(() => localNotice('手工动作已保存在此浏览器。')).catch(() => localNotice('本地保存失败。请导出动作 JSON 备份。'));
+}
+function removePersistedManual(id) {
+  void removeManualMotion(id).then(() => localNotice('已移除本地动作。')).catch(() => localNotice('本地动作删除失败，刷新后可能重新出现。'));
+}
+async function restoreManualLibrary() {
+  try {
+    const {clips: saved, rejected} = await readManualLibrary();
+    for (const item of saved) if (!clips.some(existing => existing.id === item.id)) clips.push(item);
+    renderMotionList();
+    if (rejected.length) localNotice(`已恢复手工动作，另有 ${rejected.length} 个无法读取。`);
+    else if (saved.length) localNotice(`已恢复 ${saved.length} 个本地手工动作。`);
+  } catch {
+    localNotice('本地动作库不可用，可随时导出 JSON。');
+  }
+}
+
+function mountEditor() {
+  referenceEditor = mountReferenceEditor(document.querySelector('#reference-editor'), {
+    clip, getTime: () => time, onSeek: seekTo,
+    onChange: (value, requestedTime = time) => {
+      const next = validateReferenceMotion(value);
+      let index = clips.findIndex(item => item.id === next.id);
+      if (next.provenance.kind !== 'manual' && index < 0) throw new Error('找不到原始参考动作');
+      // Crossing to an already-existing ID is an undo between documents.
+      // Remove only the draft created in this editor session, never a
+      // preexisting/imported manual clip. Redo can re-create the draft.
+      if (index >= 0 && next.id !== clip.id && sessionGeneratedIds.has(clip.id)) {
+        const undone = clip.id;
+        clips = clips.filter(item => item.id !== undone);
+        removePersistedManual(undone);
+        index = clips.findIndex(item => item.id === next.id);
+      }
+      if (next.provenance.kind !== 'manual') clip = clips[index];
+      else {
+        if (index >= 0 && clips[index].provenance?.kind !== 'manual') throw new Error('不能覆盖参考源动作');
+        if (index < 0) { clips.push(next); sessionGeneratedIds.add(next.id); }
+        else clips[index] = next;
+        clip = next;
+        persistManual(clip);
+      }
+      lastAvatarPose = null;
+      libraryFilter = sourceOf(clip);
+      renderClipMetadata();
+      // Reveal the selected item within the scrollable library only; do not
+      // scroll the page away from the editing controls on smaller screens.
+      const list = document.querySelector('#motion-list');
+      const selected = list.querySelector('.selected');
+      if (selected) {
+        const scroller = list.scrollHeight > list.clientHeight ? list : document.querySelector('#motion-panel');
+        if (scroller.scrollHeight > scroller.clientHeight) {
+          const item = selected.getBoundingClientRect(), area = scroller.getBoundingClientRect();
+          if (item.top < area.top) scroller.scrollTop -= area.top - item.top;
+          else if (item.bottom > area.bottom) scroller.scrollTop += item.bottom - area.bottom;
+        }
+      }
+      propsView?.setClip(clip);
+      syncVisibility();
+      seekTo(requestedTime);
+      renderReferenceCheck(clip, clips, false, seekTo);
+    },
+    onExport: value => saveJSON(value, `${value.id}.json`),
+  });
 }
 
 function setPlaying(value) {
@@ -567,11 +807,25 @@ function setPlaying(value) {
 
 function renderFrame(frame) {
   if (!clip) return;
+  if (isReference(clip)) {
+    propsView?.applyFrame(frame);
+    if (!avatarAdapter?.applyNative) return;
+    const key = [avatarAdapter, clip, frame.time, heatmapEnabled];
+    if (!lastAvatarPose || key.some((value, i) => value !== lastAvatarPose[i])) {
+      avatarAdapter.applyNative(clip, frame);
+      const values = frame.referenceMuscles ?? null;
+      avatarAdapter.setHeatmap(heatmapEnabled && clip.provenance.kind !== 'manual' && values ? 'reference' : 'off', values);
+      lastAvatarPose = key;
+    }
+    skeletonHelper?.updateMatrixWorld(true);
+    return;
+  }
   if (avatarAdapter) {
     const collision = avatarAdapter.collision;
-    const key = [avatarAdapter, clip, frame.time, collision?.enabled, collision?.clothEnabled];
+    const key = [avatarAdapter, clip, frame.time, collision?.enabled, collision?.clothEnabled, heatmapEnabled];
     if (!lastAvatarPose || key.some((value, i) => value !== lastAvatarPose[i])) {
       avatarAdapter.applyFrame(clip, frame);
+      avatarAdapter.setHeatmap?.(heatmapEnabled && isPhysical(clip) ? 'simulation' : 'off', frame.muscles);
       lastAvatarPose = key;
       updateCollisionStatus();
     }
@@ -669,6 +923,16 @@ function setCamera(name) {
 
 function fitView() {
   if (!clip) return;
+  if (isReference(clip)) {
+    const {min,max} = referenceBodyBounds(clip);
+    const bounds = new THREE.Box3(new THREE.Vector3(...min),new THREE.Vector3(...max));
+    const size = bounds.getSize(new THREE.Vector3());
+    controls.target.copy(bounds.getCenter(new THREE.Vector3()));
+    const fitSize = Math.max(size.y,Math.hypot(size.x,size.z)/Math.max(.45,camera.aspect));
+    cameraDistance = Math.max(1.35,fitSize/(2*Math.tan(THREE.MathUtils.degToRad(camera.fov/2)))*1.22);
+    setCamera('threeQuarter');
+    return;
+  }
   const subject = avatarAdapter ? avatarAdapter.model : simplifiedGroup;
   subject.updateMatrixWorld(true);
   // Skinned bounds are cached in Three.js; recompute for the currently posed limbs.
@@ -684,22 +948,25 @@ function fitView() {
 }
 
 function setAvatar(id, fallbackReason = null) {
-  if (clip?.rig.kind === 'authored-humanoid' && (id === 'makehuman-default' || id === 'simplified') && !fallbackReason) id = 'makehuman-generic';
+  if (isReference(clip) && id !== BOOCA_AVATAR_ID) return;
+  if (isAuthored(clip) && (id === 'makehuman-default' || id === 'simplified') && !fallbackReason) id = 'makehuman-generic';
   if (id !== 'simplified' && !avatarRegistry.has(id)) return;
   avatarSelection = id;
+  if (!isReference(clip)) physicalAvatarSelection = id;
+  lastAvatarPose = null;
   avatarFallbackReason = fallbackReason;
   const profile = avatarRegistry.get(id);
   const entry = avatarCache.get(id);
   avatarAdapter = entry?.adapter;
   skeletonHelper = entry?.helper;
-  if (profile && !avatarAdapter && !entry?.loading) void loadAvatar(profile);
+  if (profile && !avatarAdapter && !entry?.loading) { nativeLoadError = null; void loadAvatar(profile); }
   syncVisibility();
   updateCollisionStatus();
   const status = profile
-    ? (avatarAdapter ? profile.statusLabel ?? profile.label : '正在载入… · 暂显简化连杆')
+    ? (avatarAdapter ? profile.statusLabel ?? profile.label : isReference(clip) ? '正在载入原生骨架…' : '正在载入… · 暂显简化连杆')
     : (avatarFallbackReason ?? '简化连杆');
   setText('#avatar-status', status);
-  document.querySelector('#avatar-export').disabled = !avatarAdapter?.report;
+  document.querySelector('#avatar-export').disabled = isReference(clip) || !avatarAdapter?.report;
   if (avatarAdapter?.report) showAvatarReport({ ...avatarAdapter.report, motion: avatarAdapter.diagnostics });
   else if (!fallbackReason) document.querySelector('#avatar-diagnostics').hidden = true;
   updateAvatarLoading();
@@ -716,16 +983,16 @@ function setLayer(button) {
 }
 
 const dialogContent = {
-  guide: ['使用指南', '<p>拖动画布旋转视角，滚轮缩放；正面、侧面、俯视、背面和 45° 按钮切换相机。右侧通过“选择模型”切换角色，也可导入 GLB 与对应的配置 JSON，并控制骨架、坐标轴、地面反力和肌腱路径。</p><p>时间轴可拖动到任意采样帧，也可点击阶段标记。播放速度只影响回放，不会改变物理仿真。</p><p><strong>Space</strong> 播放 / 暂停，<strong>R</strong> 回到动作开头。</p>'],
+  guide: ['使用指南', '<p>动作库可筛选仿真、参考及手工动作。选择 Booca 参考动作后可播放原生骨架、查看肌肉资料、编辑关键帧、新建手工动作、运行几何质检及导出 JSON。手工动作只保存在本机浏览器，建议导出备份。</p><p>拖动画布旋转视角，滚轮缩放；正面、侧面、俯视、背面和 45° 按钮切换相机。右侧通过“选择模型”切换角色，也可导入 GLB 与对应的配置 JSON，并控制骨架、坐标轴、地面反力和肌腱路径。</p><p>时间轴可拖动到任意采样帧，也可点击阶段标记。播放速度只影响回放，不会改变物理仿真。</p><p><strong>Space</strong> 播放 / 暂停，<strong>R</strong> 回到动作开头。</p>'],
   model: ['动力链与模型边界', '<p>MuJoCo 肌肉模型包含相应的关节、肌腱路径与接触约束。动作 JSON 同时导出身体位置、姿态和身体测点，查看器将这些数据映射到显示人模。</p><p>MakeHuman 通过独立 AvatarAdapter 适配器驱动。显示骨架只读取动作数据，不会修改 MuJoCo 的关节角、质量、肌肉力或积分状态。切换 Avatar 也不会修改动作文件。</p><p>下肢是共享节段运动的矢状面降阶模型；模型不表示左右腿独立控制、肩胛运动或完整三维肌肉控制。</p>'],
-  sources: ['资料与许可', '<p>查看器使用 Three.js，仿真使用 <a href="https://mujoco.org/" target="_blank" rel="noreferrer">MuJoCo</a>。肌肉参数和几何属于研究原型假设。</p><p>人体模型来自 MakeHuman，采用 CC0 许可。<a href="/models/MAKEHUMAN-LICENSE.md" target="_blank" rel="noreferrer">查看许可</a> · <a href="/models/ASSET-PROVENANCE.md" target="_blank" rel="noreferrer">查看资产来源</a>。</p><p>验证模型：CesiumMan © Cesium，CC BY 4.0；KayKit Knight © Kay Lousberg，CC0。<a href="/models/validation/README.md" target="_blank" rel="noreferrer">模型来源与许可</a>。</p><p>静态查看器只读取版本化的 <code>h3d.motion.v1</code> 文件，不导入模拟器代码。项目采用 Apache-2.0 许可。</p>'],
+  sources: ['资料与许可', '<p>查看器使用 Three.js，仿真使用 <a href="https://mujoco.org/" target="_blank" rel="noreferrer">MuJoCo</a>。肌肉参数和几何属于研究原型假设。</p><p>人体模型来自 MakeHuman，采用 CC0 许可。<a href="/models/MAKEHUMAN-LICENSE.md" target="_blank" rel="noreferrer">查看许可</a> · <a href="/models/ASSET-PROVENANCE.md" target="_blank" rel="noreferrer">查看资产来源</a>。</p><p>验证模型：CesiumMan © Cesium，CC BY 4.0；KayKit Knight © Kay Lousberg，CC0。<a href="/models/validation/README.md" target="_blank" rel="noreferrer">模型来源与许可</a>。</p><p>Booca 肌肉人模、肌群资料和参考动画：Booca All Sports, booca.org，CC BY 4.0。<a href="/reference/assets/booca-LICENSE-DATA" target="_blank" rel="noreferrer">数据许可</a> · <a href="/reference/assets/booca-NOTICE" target="_blank" rel="noreferrer">署名</a> · <a href="/reference/assets/booca-THIRD_PARTY.md" target="_blank" rel="noreferrer">第三方素材</a>。参考肌群数据不是个体测量，也不是本项目 MuJoCo 力学输出。</p><p>静态查看器分别读取 <code>h3d.motion.v1</code> 与 <code>h3d.reference-motion.v1</code>，不导入模拟器代码。项目采用 Apache-2.0 许可。</p>'],
 };
 
 async function loadAvatar(profile) {
   const entry = { loading: true, adapter: null, helper: null };
   avatarCache.set(profile.id, entry);
   try {
-    const adapter = await loadAvatarProfile(profile);
+    const adapter = profile.id === BOOCA_AVATAR_ID ? await loadBoocaAvatar() : await loadAvatarProfile(profile);
     entry.adapter = adapter;
     adapter.model.visible = false;
     scene.add(adapter.model);
@@ -751,7 +1018,14 @@ async function loadAvatar(profile) {
     console.error(`Avatar "${profile.id}" could not be loaded:`, error);
     if (avatarSelection === profile.id) {
       showAvatarReport(error.diagnostics ?? { errors: [error.message] });
-      setAvatar('simplified', `${profile.label}载入失败 · 已用简化连杆`);
+      if (isReference(clip)) {
+        nativeLoadError = error.message;
+        setText('#avatar-status', `原生骨架载入失败：${error.message}`);
+        avatarAdapter = null;
+        skeletonHelper = null;
+        syncVisibility();
+        updateAvatarLoading();
+      } else setAvatar('simplified', `${profile.label}载入失败 · 已用简化连杆`);
     }
   }
 }
@@ -768,6 +1042,7 @@ function registerAvatar(profile) {
 }
 
 async function importAvatar(files) {
+  if (isReference(clip)) throw new Error('请切换到物理仿真或动作设计后再导入其他模型');
   const glbs = [...files].filter(file => /\.glb$/i.test(file.name));
   const configs = [...files].filter(file => /\.json$/i.test(file.name));
   if (glbs.length !== 1 || configs.length > 1 || files.length !== glbs.length + configs.length) {
@@ -809,7 +1084,37 @@ function saveJSON(value, name) {
 try {
   createRenderer();
   for (const profile of Object.values(AVATAR_PROFILES)) avatarSelect.add(new Option(profile.label, profile.id));
+  registerAvatar(BOOCA_AVATAR_PROFILE);
   avatarSelect.add(new Option('简化连杆', 'simplified'));
+  document.querySelectorAll('[data-library-filter]').forEach(button => button.addEventListener('click', () => {
+    libraryFilter = button.dataset.libraryFilter;
+    renderMotionList();
+  }));
+  document.querySelector('#heatmap-toggle').addEventListener('click', () => {
+    heatmapEnabled = !heatmapEnabled;
+    lastAvatarPose = null;
+    updateHeatmapControls();
+    if (clip) renderFrame(sampleAt(clip, time));
+  });
+  document.querySelector('#reference-props-toggle').addEventListener('click', () => {
+    propsVisible = !propsVisible; syncVisibility();
+  });
+  document.querySelector('#reference-check').addEventListener('click', () => {
+    if (isReference(clip)) renderReferenceCheck(clip, clips, true, seekTo);
+  });
+  document.querySelector('#reference-compare').addEventListener('click', () => {
+    if (isReference(clip)) renderReferenceComparison(clip, clips.find(item => item.id === document.querySelector('#reference-compare-target').value));
+  });
+  document.querySelector('#reference-export').addEventListener('click', () => { if (isReference(clip)) saveJSON(clip, `${clip.id}.json`); });
+  document.querySelector('#reference-delete').addEventListener('click', () => {
+    if (!isReference(clip) || clip.provenance.kind !== 'manual' || !confirm('删除此手工动作？原参考动作不受影响。')) return;
+    const id = clip.id;
+    const index = clips.indexOf(clip);
+    clips = clips.filter(item => item.id !== id);
+    removePersistedManual(id);
+    libraryFilter = 'all';
+    setClip(Math.min(index, clips.length - 1));
+  });
   for (const url of ['/models/validation/cesium-man.profile.json', '/models/validation/kaykit-knight.profile.json', '/models/local/tanjiro-v3.profile.json']) {
     fetch(url).then(response => { if (!response.ok) throw new Error(`配置请求失败 (${response.status})`); return response.json(); })
       .then(registerAvatar).catch(error => console.warn('示例模型配置无法加载:', error));
@@ -861,15 +1166,18 @@ try {
   });
   document.querySelector('#speed').addEventListener('input', (event) => setText('#speed-value', `${Number(event.target.value).toFixed(2).replace(/0$/, '')}×`));
   document.querySelector('#loop').addEventListener('click', (event) => {
-    loop = !loop;
-    event.currentTarget.classList.toggle('on', loop);
-    event.currentTarget.setAttribute('aria-checked', String(loop));
+    setLoop(!loop);
   });
   document.querySelector('#motion-file').addEventListener('change', async (event) => {
     const [file] = event.target.files;
     if (!file) return;
-    try { acceptMotionSet(JSON.parse(await file.text())); }
-    catch (error) { fail(error instanceof Error ? error.message : String(error)); }
+    try {
+      if (file.size > 32 * 1024 * 1024) throw new Error('动作 JSON 超过 32 MB');
+      acceptMotionSet(JSON.parse(await file.text()));
+      setText('#import-status', '动作已加入本次动作库');
+    }
+    catch (error) { setText('#import-status', `导入失败：${error instanceof Error ? error.message : String(error)}`); }
+    finally { event.target.value = ''; }
   });
 
   const dialog = document.querySelector('#info-dialog');
@@ -891,7 +1199,13 @@ try {
   setAvatar(avatarSelection);
   fetch('/demo-motion.json')
     .then((response) => { if (!response.ok) throw new Error(`动作数据请求失败 (${response.status})`); return response.json(); })
-    .then(value => acceptMotionSet({ schemaVersion:'h3d.motion-set.v1', clips:[...(value.clips ?? [value]),...createBasicMotionClips()] }))
+    .then(value => {
+      acceptMotionSet({ schemaVersion:'h3d.motion-set.v1', clips:[...(value.clips ?? [value]),...createBasicMotionClips()] }, true);
+      return Promise.all([loadBundledReferences(), loadReferenceRig().catch(error => localNotice(error.message))]).then(([references]) => {
+        clips.push(...references.filter(item => !clips.some(existing => existing.id === item.id)));
+        renderMotionList();
+      }).catch(error => setText('#import-status', `参考动作库载入失败：${error.message}`)).then(restoreManualLibrary);
+    })
     .catch((error) => fail(`${error.message}。先运行 npm run muscles 生成演示数据。`));
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
