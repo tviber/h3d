@@ -64,3 +64,6 @@
 }
 
 .reference-comparison{max-height:230px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:10px/1.5 var(--mono);padding:8px;background:var(--card);border:1px solid var(--line);border-radius:4px}
+
+.control-entry{text-decoration:none;color:var(--fg-2)}
+@media(max-width:760px){.header:has(.control-entry){height:auto;min-height:58px;flex-wrap:wrap;gap:4px 8px;padding-block:7px}.header:has(.control-entry) nav{margin-left:auto;flex-wrap:wrap;justify-content:flex-end}}
