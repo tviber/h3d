@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f6f8">
+  <title>倒立 · 自适应控制实验 | h3d</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body class="handstand-page">
+  <header class="header hs-header">
+    <a class="brand" href="/" aria-label="返回人体运动实验室"><span class="brand-mark">h</span><strong>h3d</strong><i></i><h1>控制实验室</h1></a>
+    <a href="/" class="hs-link">← 动作库</a>
+  </header>
+  <main class="hs-main">
+    <section class="hs-intro">
+      <div>
+        <p class="hs-kicker">动作控制 / 倒立</p>
+        <h2>同样的起点，不同的控制能力</h2>
+        <p>蹬起后，身体能否根据当前姿态和惯性自行纠偏？调整初始条件，观察两种控制策略。</p>
+      </div>
+      <div class="hs-intro-actions"><span class="hs-badge">双连杆动力学示意</span><button type="button" class="hs-button" id="hs-export">导出试验 JSON</button></div>
+    </section>
+    <div class="hs-workspace">
+      <section class="hs-panel hs-input" aria-label="初始条件">
+        <h3>初始条件</h3>
+        <p class="hs-subtle">双手已经着地，进入倒立捕获阶段。</p>
+        <div class="hs-parameter">
+          <label for="hs-angle">身体倾角 <output id="hs-angle-value">0°</output></label>
+          <input id="hs-angle" type="range" min="-30" max="30" step="1" value="0">
+          <div class="hs-range"><span>−30°</span><span>+30°</span></div>
+        </div>
+        <div class="hs-parameter">
+          <label for="hs-velocity">初始角速度 <output id="hs-velocity-value">0°/s</output></label>
+          <input id="hs-velocity" type="range" min="-90" max="90" step="1" value="0">
+          <div class="hs-range"><span>−90°/s</span><span>+90°/s</span></div>
+          <p class="hs-subtle">用初始角速度近似不同蹬地力度产生的惯性，不直接换算蹬地力。</p>
+        </div>
+        <h4>试试不同起点</h4>
+        <div id="hs-presets" class="hs-presets"></div>
+        <button type="button" class="hs-button hs-primary" id="hs-run">运行并播放</button>
+        <div class="hs-model-note">
+          <strong>输入 → 当前状态 → 反馈 → 再纠偏</strong>
+          <p>相同身体、控制增益与力矩上限，仅改变响应延迟。每一帧来自二连杆数值积分，不是真实神经元的测量。</p>
+        </div>
+      </section>
+
+      <section class="hs-comparison" aria-label="同步动态对照">
+        <div class="hs-pair">
+          <article class="hs-panel hs-trial" data-controller="novice">
+            <header class="hs-trial-header"><div><span class="hs-trial-dot"></span><h3>延迟反馈</h3></div><span class="hs-result" data-result>等待运行</span></header>
+            <div class="hs-figure" data-figure></div>
+            <div class="hs-legend"><span><i class="hs-com-marker"></i>重心</span><span><i class="hs-vertical-marker"></i>竖直参考线</span><span><i class="hs-torque-marker"></i>关节力矩</span></div>
+            <div class="hs-live-values">
+              <div><small>倾角</small><output data-value="angle">—</output></div>
+              <div><small>角速度</small><output data-value="velocity">—</output></div>
+              <div><small>髋角</small><output data-value="hip">—</output></div>
+            </div>
+            <div class="hs-torques">
+              <div><span>腕力矩</span><div class="hs-torque-track"><i data-bar="wrist"></i></div><output data-value="wrist">—</output></div>
+              <div><span>髋力矩</span><div class="hs-torque-track"><i data-bar="hip"></i></div><output data-value="hipTorque">—</output></div>
+            </div>
+            <p class="hs-controller-note">启动等待 200 ms · 观测滞后 60 ms</p>
+          </article>
+          <article class="hs-panel hs-trial" data-controller="expert">
+            <header class="hs-trial-header"><div><span class="hs-trial-dot"></span><h3>快速反馈</h3></div><span class="hs-result" data-result>等待运行</span></header>
+            <div class="hs-figure" data-figure></div>
+            <div class="hs-legend"><span><i class="hs-com-marker"></i>重心</span><span><i class="hs-vertical-marker"></i>竖直参考线</span><span><i class="hs-torque-marker"></i>关节力矩</span></div>
+            <div class="hs-live-values">
+              <div><small>倾角</small><output data-value="angle">—</output></div>
+              <div><small>角速度</small><output data-value="velocity">—</output></div>
+              <div><small>髋角</small><output data-value="hip">—</output></div>
+            </div>
+            <div class="hs-torques">
+              <div><span>腕力矩</span><div class="hs-torque-track"><i data-bar="wrist"></i></div><output data-value="wrist">—</output></div>
+              <div><span>髋力矩</span><div class="hs-torque-track"><i data-bar="hip"></i></div><output data-value="hipTorque">—</output></div>
+            </div>
+            <p class="hs-controller-note">启动等待 20 ms · 观测滞后 20 ms</p>
+          </article>
+        </div>
+        <div class="hs-panel hs-play" aria-label="同步播放控件">
+          <button type="button" id="hs-play" class="hs-button hs-primary hs-play-button" aria-label="播放">▶</button>
+          <button type="button" id="hs-restart" class="hs-button hs-restart" aria-label="回到开头">↺</button>
+          <div class="hs-timeline"><div><label for="hs-time">同步时间轴</label><output id="hs-time-value">0.00 s</output></div><input id="hs-time" type="range" min="0" max="1" step="0.01" value="0"></div>
+          <select id="hs-speed" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+        </div>
+        <p class="hs-subtle hs-comparison-note" id="hs-live-context">改变任意输入，自动重算两种策略。播放结束后可拖动时间轴逐帧查看。</p>
+      </section>
+
+      <aside class="hs-panel hs-map-panel" aria-label="成功区间">
+        <h3>可捕获的初始状态</h3>
+        <p class="hs-subtle">对一组初始倾角和角速度重复实验。点击任一格，播放对应的对照动画。</p>
+        <div id="hs-map" class="hs-map" aria-label="初始状态成功域矩阵"></div>
+        <div class="hs-map-legend" aria-label="成功域图例">
+          <span><i class="hs-cell both"></i>均稳定</span><span><i class="hs-cell expert"></i>仅快速反馈</span>
+          <span><i class="hs-cell novice"></i>仅延迟反馈</span><span><i class="hs-cell neither"></i>均未稳定</span>
+        </div>
+        <div class="hs-totals"><div><small>延迟反馈</small><strong id="hs-total-novice">—</strong></div><div><small>快速反馈</small><strong id="hs-total-expert">—</strong></div></div>
+        <p class="hs-subtle">数值是本模型的采样结果，不代表人体倒立成功率。状态超出捕获范围时，演示停止；不模拟实际摔倒。</p>
+      </aside>
+    </div>
+    <div class="hs-explainer">
+      <div><span>01</span><h3>输入不必精确相同</h3><p>每次蹬起的力度、姿态和惯性不必完全一样。不同起点的状态仍然可能进入倒立的稳定区域。</p></div>
+      <div><span>02</span><h3>反馈改变运动路线</h3><p>控制器依据实时状态计算下一步关节力矩，调整身体姿态。相同目标可以由不同轨迹到达。</p></div>
+      <div><span>03</span><h3>可适应的范围扩大</h3><p>成功域表示策略在当前简化模型下能够捕获的初始状态。训练中的神经适应是启发来源，并非本实验直接测得的结果。</p></div>
+    </div>
+    <p id="hs-error" class="hs-error" role="alert" hidden></p>
+  </main>
+  <script type="module" src="./view.js"></script>
+</body>
+</html>
